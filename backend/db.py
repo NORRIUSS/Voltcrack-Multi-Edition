@@ -8,8 +8,10 @@ engine = create_engine(f"sqlite:///{DB_PATH}", echo=False)
 
 # Each entry: (table, column, sqlite_type, default)
 _MIGRATIONS = [
-    ("job", "strip_wordlist", "INTEGER", "0"),
-    ("job", "devices",        "TEXT",    "NULL"),
+    ("job", "strip_wordlist", "INTEGER",  "0"),
+    ("job", "devices",        "TEXT",     "NULL"),
+    ("job", "cracker_type",   "TEXT",     "'hashcat'"),
+    ("job", "john_format",    "TEXT",     "NULL"),
 ]
 
 

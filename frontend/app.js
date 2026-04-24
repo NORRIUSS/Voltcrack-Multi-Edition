@@ -4,9 +4,14 @@
 
 'use strict';
 
+// Module-level hash type list for the dropdown — swapped when cracker changes
+let _htFormats = [];
+
 // ── State ─────────────────────────────────────────────────────────────────
 const state = {
   hashTypes: [],
+  johnFormats: [],
+  johnAvailable: false,
   jobs: [],
   stats: { total_jobs: 0, running: 0, pending: 0, completed: 0, failed: 0, total_cracked: 0, queue_size: 0 },
   liveJobLogs: {},
@@ -278,86 +283,57 @@ function emptyState(icon, msg) {
 
 // ── Custom searchable hash type dropdown ────────────────────────────────────
 function setupHashTypeDropdown(hashTypes) {
-  const trigger  = document.getElementById('ht-trigger');
-  const panel    = document.getElementById('ht-panel');
-  const search   = document.getElementById('ht-search');
-  const list     = document.getElementById('ht-list');
-  const hidden   = document.getElementById('jf-hash-type');
-  const display  = document.getElementById('ht-display');
+  // Update the module-level formats list
+  _htFormats = hashTypes;
 
-  function renderList(q) {
-    const query = (q || '').toLowerCase();
-    // Group by category, filter by query
-    const groups = {};
-    hashTypes.forEach(h => {
-      const label = `${h.id} — ${h.name}`;
-      if (query && !label.toLowerCase().includes(query) && !h.category.toLowerCase().includes(query)) return;
-      if (!groups[h.category]) groups[h.category] = [];
-      groups[h.category].push(h);
-    });
+  const trigger = document.getElementById('ht-trigger');
+  const panel   = document.getElementById('ht-panel');
+  const search  = document.getElementById('ht-search');
+  const list    = document.getElementById('ht-list');
+  const hidden  = document.getElementById('jf-hash-type');
+  const display = document.getElementById('ht-display');
+  if (!trigger) return;
 
-    if (!Object.keys(groups).length) {
-      list.innerHTML = `<p class="px-3 py-2 text-xs text-gray-500">No results for "${escHtml(q)}"</p>`;
-      return;
-    }
-
-    list.innerHTML = Object.entries(groups).map(([cat, items]) => `
-      <div class="px-3 pt-2 pb-0.5 text-xs font-semibold text-gray-600 uppercase tracking-wider">${escHtml(cat)}</div>
-      ${items.map(h => `
-        <div class="ht-item px-3 py-1.5 text-sm cursor-pointer hover:bg-orange-500/15 hover:text-orange-300 ${hidden.value == h.id ? 'bg-orange-500/20 text-orange-400' : 'text-gray-300'}"
-             tabindex="-1" data-id="${h.id}" data-label="${escHtml(h.id + ' — ' + h.name)}">
-          <span class="text-gray-500 font-mono text-xs mr-2">${h.id}</span>${escHtml(h.name)}
-        </div>`).join('')}
-    `).join('');
-
-    list.querySelectorAll('.ht-item').forEach(item => {
-      item.addEventListener('mousedown', e => {
-        e.preventDefault(); // prevent blur before click
-        selectItem(item.dataset.id, item.dataset.label);
-      });
-    });
+  // If listeners already wired to this trigger element, just re-render the list
+  if (trigger.dataset.htInit) {
+    _htRenderList(list, hidden, search ? search.value : '');
+    return;
   }
+  trigger.dataset.htInit = '1';
 
   function selectItem(id, label) {
     hidden.value = id;
     display.textContent = label;
     display.classList.remove('text-gray-500');
     display.classList.add('text-gray-200');
-    closePanel();
+    panel.classList.add('hidden');
   }
 
   function openPanel() {
     panel.classList.remove('hidden');
     search.value = '';
-    renderList('');
+    _htRenderList(list, hidden, '');
     search.focus();
-    // Scroll selected item into view
     setTimeout(() => {
       const active = list.querySelector('.bg-orange-500\\/20');
       if (active) active.scrollIntoView({ block: 'nearest' });
     }, 30);
   }
 
-  function closePanel() {
-    panel.classList.add('hidden');
-  }
-
   trigger.addEventListener('click', () => {
-    panel.classList.contains('hidden') ? openPanel() : closePanel();
+    panel.classList.contains('hidden') ? openPanel() : panel.classList.add('hidden');
   });
 
-  search.addEventListener('input', () => renderList(search.value));
+  search.addEventListener('input', () => _htRenderList(list, hidden, search.value));
 
-  // Close on outside click
-  document.addEventListener('mousedown', function handler(e) {
+  document.addEventListener('mousedown', e => {
     if (!document.getElementById('ht-wrapper')?.contains(e.target)) {
-      closePanel();
+      panel.classList.add('hidden');
     }
   });
 
-  // Keyboard nav
   search.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { closePanel(); trigger.focus(); }
+    if (e.key === 'Escape') { panel.classList.add('hidden'); trigger.focus(); }
     if (e.key === 'Enter') {
       const first = list.querySelector('.ht-item');
       if (first) selectItem(first.dataset.id, first.dataset.label);
@@ -375,16 +351,156 @@ function setupHashTypeDropdown(hashTypes) {
     if (e.key === 'ArrowDown' && idx < items.length - 1) { items[idx+1].focus(); e.preventDefault(); }
     if (e.key === 'ArrowUp')  { idx > 0 ? items[idx-1].focus() : search.focus(); e.preventDefault(); }
     if (e.key === 'Enter' && idx >= 0) selectItem(items[idx].dataset.id, items[idx].dataset.label);
-    if (e.key === 'Escape') { closePanel(); trigger.focus(); }
+    if (e.key === 'Escape') { panel.classList.add('hidden'); trigger.focus(); }
   });
 
-  list.querySelectorAll && renderList('');
+  list.addEventListener('mousedown', e => {
+    const item = e.target.closest('.ht-item');
+    if (!item) return;
+    e.preventDefault();
+    selectItem(item.dataset.id, item.dataset.label);
+  });
+
+  _htRenderList(list, hidden, '');
+}
+
+function _htRenderList(list, hidden, q) {
+  if (!list) return;
+  const query = (q || '').toLowerCase();
+  const hiddenVal = hidden ? hidden.value : '';
+  const groups = {};
+  _htFormats.forEach(h => {
+    const label = `${h.id} — ${h.name}`;
+    if (query && !label.toLowerCase().includes(query) && !h.category.toLowerCase().includes(query)) return;
+    if (!groups[h.category]) groups[h.category] = [];
+    groups[h.category].push(h);
+  });
+
+  if (!Object.keys(groups).length) {
+    list.innerHTML = q
+      ? `<p class="px-3 py-2 text-xs text-gray-500">No results for "${escHtml(q)}"</p>`
+      : `<p class="px-3 py-2 text-xs text-gray-500">No formats available</p>`;
+    return;
+  }
+
+  list.innerHTML = Object.entries(groups).map(([cat, items]) => `
+    <div class="px-3 pt-2 pb-0.5 text-xs font-semibold text-gray-600 uppercase tracking-wider">${escHtml(cat)}</div>
+    ${items.map(h => `
+      <div class="ht-item px-3 py-1.5 text-sm cursor-pointer hover:bg-orange-500/15 hover:text-orange-300 ${hiddenVal == h.id ? 'bg-orange-500/20 text-orange-400' : 'text-gray-300'}"
+           tabindex="-1" data-id="${h.id}" data-label="${escHtml(String(h.id) + ' — ' + h.name)}">
+        <span class="text-gray-500 font-mono text-xs mr-2">${h.id}</span>${escHtml(h.name)}
+      </div>`).join('')}
+  `).join('');
+}
+
+// ── John format dropdown (separate from hashcat, uses jt-* IDs) ────────────
+let _jtFormats = [];
+
+function setupJohnFormatDropdown(formats) {
+  _jtFormats = formats;
+  const trigger = document.getElementById('jt-trigger');
+  const panel   = document.getElementById('jt-panel');
+  const search  = document.getElementById('jt-search');
+  const list    = document.getElementById('jt-list');
+  const hidden  = document.getElementById('jf-john-format');
+  const display = document.getElementById('jt-display');
+  if (!trigger) return;
+
+  if (trigger.dataset.jtInit) {
+    _jtRenderList(list, hidden, search ? search.value : '');
+    return;
+  }
+  trigger.dataset.jtInit = '1';
+
+  function selectItem(id, label) {
+    hidden.value = id;
+    display.textContent = label;
+    display.classList.remove('text-gray-500');
+    display.classList.add('text-gray-200');
+    panel.classList.add('hidden');
+  }
+
+  function openPanel() {
+    panel.classList.remove('hidden');
+    search.value = '';
+    _jtRenderList(list, hidden, '');
+    search.focus();
+    setTimeout(() => {
+      const active = list.querySelector('.bg-orange-500\\/20');
+      if (active) active.scrollIntoView({ block: 'nearest' });
+    }, 30);
+  }
+
+  trigger.addEventListener('click', () => {
+    panel.classList.contains('hidden') ? openPanel() : panel.classList.add('hidden');
+  });
+  search.addEventListener('input', () => _jtRenderList(list, hidden, search.value));
+  document.addEventListener('mousedown', e => {
+    if (!document.getElementById('jt-wrapper')?.contains(e.target)) panel.classList.add('hidden');
+  });
+  search.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { panel.classList.add('hidden'); trigger.focus(); }
+    if (e.key === 'Enter') { const first = list.querySelector('.ht-item'); if (first) selectItem(first.dataset.id, first.dataset.label); }
+    if (e.key === 'ArrowDown') { const first = list.querySelector('.ht-item'); if (first) { first.focus(); e.preventDefault(); } }
+  });
+  list.addEventListener('keydown', e => {
+    const items = [...list.querySelectorAll('.ht-item')];
+    const idx = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' && idx < items.length - 1) { items[idx+1].focus(); e.preventDefault(); }
+    if (e.key === 'ArrowUp') { idx > 0 ? items[idx-1].focus() : search.focus(); e.preventDefault(); }
+    if (e.key === 'Enter' && idx >= 0) selectItem(items[idx].dataset.id, items[idx].dataset.label);
+    if (e.key === 'Escape') { panel.classList.add('hidden'); trigger.focus(); }
+  });
+  list.addEventListener('mousedown', e => {
+    const item = e.target.closest('.ht-item');
+    if (!item) return;
+    e.preventDefault();
+    selectItem(item.dataset.id, item.dataset.label);
+  });
+  _jtRenderList(list, hidden, '');
+}
+
+function _jtRenderList(list, hidden, q) {
+  if (!list) return;
+  const query = (q || '').toLowerCase();
+  const hiddenVal = hidden ? hidden.value : '';
+  const groups = {};
+  _jtFormats.forEach(h => {
+    const label = h.name;
+    if (query && !label.toLowerCase().includes(query) && !h.category.toLowerCase().includes(query)) return;
+    if (!groups[h.category]) groups[h.category] = [];
+    groups[h.category].push(h);
+  });
+  if (!Object.keys(groups).length) {
+    list.innerHTML = q
+      ? `<p class="px-3 py-2 text-xs text-gray-500">No results for "${escHtml(q)}"</p>`
+      : `<p class="px-3 py-2 text-xs text-gray-500">No formats available</p>`;
+    return;
+  }
+  list.innerHTML = Object.entries(groups).map(([cat, items]) => `
+    <div class="px-3 pt-2 pb-0.5 text-xs font-semibold text-gray-600 uppercase tracking-wider">${escHtml(cat)}</div>
+    ${items.map(h => `
+      <div class="ht-item px-3 py-1.5 text-sm cursor-pointer hover:bg-purple-500/15 hover:text-purple-300 ${hiddenVal === h.id ? 'bg-purple-500/20 text-purple-400' : 'text-gray-300'}"
+           tabindex="-1" data-id="${h.id}" data-label="${escHtml(h.name)}">
+        <span class="text-gray-200">${escHtml(h.name)}</span>
+      </div>`).join('')}
+  `).join('');
 }
 
 // ── Page: New Job ───────────────────────────────────────────────────────────
 async function renderNewJob(el, prefill = null) {
   if (!state.hashTypes.length) {
     try { state.hashTypes = await api('/api/hash-types'); } catch {}
+  }
+  // Load John data once
+  if (!state.johnFormats.length) {
+    try {
+      const [avail, fmts] = await Promise.all([
+        api('/api/john/available'), api('/api/john/formats'),
+      ]);
+      state.johnAvailable = avail.available;
+      state.johnFormats = fmts;
+    } catch {}
   }
   let hashes = [], wordlists = [], rules = [], masks = [], templates = [];
   try { [hashes, wordlists, rules, masks, templates] = await Promise.all([
@@ -433,19 +549,55 @@ async function renderNewJob(el, prefill = null) {
           <input id="jf-name" type="text" class="field-input" value="New Job" placeholder="Descriptive name" />
         </div>
 
-        <div class="relative" id="ht-wrapper">
-          <label class="field-label">Hash Type</label>
-          <input id="jf-hash-type" type="hidden" value="" />
-          <button type="button" id="ht-trigger" class="field-input text-left flex items-center justify-between w-full">
-            <span id="ht-display" class="text-gray-500 truncate">Select hash type…</span>
-            <i class="fa-solid fa-chevron-down text-gray-600 text-xs flex-shrink-0 ml-2"></i>
-          </button>
-          <div id="ht-panel" class="hidden absolute z-50 left-0 right-0 mt-1 bg-gray-900 border border-gray-700 rounded-xl shadow-2xl overflow-hidden">
-            <div class="p-2 border-b border-gray-800">
-              <input id="ht-search" type="text" class="field-input text-sm"
-                placeholder="Search: md5, ntlm, sha256, wpa, bcrypt…" autocomplete="off" />
+        ${state.johnAvailable ? `
+        <div>
+          <label class="field-label">Cracker</label>
+          <input type="hidden" id="jf-cracker-type" value="hashcat" />
+          <div class="flex gap-2">
+            <button type="button" class="cracker-btn active" data-cracker="hashcat">
+              <i class="fa-solid fa-bolt mr-1.5 text-orange-400"></i>Hashcat
+            </button>
+            <button type="button" class="cracker-btn" data-cracker="john">
+              <i class="fa-solid fa-skull mr-1.5 text-purple-400"></i>John the Ripper
+            </button>
+          </div>
+        </div>` : `<input type="hidden" id="jf-cracker-type" value="hashcat" />`}
+
+        <!-- Hashcat hash type dropdown (hidden when John selected) -->
+        <div id="hc-type-section">
+          <div class="relative" id="ht-wrapper">
+            <label class="field-label">Hash Type</label>
+            <input id="jf-hash-type" type="hidden" value="" />
+            <button type="button" id="ht-trigger" class="field-input text-left flex items-center justify-between w-full">
+              <span id="ht-display" class="text-gray-500 truncate">Select hash type…</span>
+              <i class="fa-solid fa-chevron-down text-gray-600 text-xs flex-shrink-0 ml-2"></i>
+            </button>
+            <div id="ht-panel" class="hidden absolute z-50 left-0 right-0 mt-1 bg-gray-900 border border-gray-700 rounded-xl shadow-2xl overflow-hidden">
+              <div class="p-2 border-b border-gray-800">
+                <input id="ht-search" type="text" class="field-input text-sm"
+                  placeholder="Search: md5, ntlm, sha256, wpa, bcrypt…" autocomplete="off" />
+              </div>
+              <div id="ht-list" class="overflow-y-auto max-h-56 py-1"></div>
             </div>
-            <div id="ht-list" class="overflow-y-auto max-h-56 py-1"></div>
+          </div>
+        </div>
+
+        <!-- John format dropdown (hidden when Hashcat selected) -->
+        <div id="john-type-section" class="hidden">
+          <div class="relative" id="jt-wrapper">
+            <label class="field-label">John Format</label>
+            <input id="jf-john-format" type="hidden" value="" />
+            <button type="button" id="jt-trigger" class="field-input text-left flex items-center justify-between w-full">
+              <span id="jt-display" class="text-gray-500 truncate">Select John format…</span>
+              <i class="fa-solid fa-chevron-down text-gray-600 text-xs flex-shrink-0 ml-2"></i>
+            </button>
+            <div id="jt-panel" class="hidden absolute z-50 left-0 right-0 mt-1 bg-gray-900 border border-gray-700 rounded-xl shadow-2xl overflow-hidden">
+              <div class="p-2 border-b border-gray-800">
+                <input id="jt-search" type="text" class="field-input text-sm"
+                  placeholder="Search: raw-md5, sha256crypt, bcrypt…" autocomplete="off" />
+              </div>
+              <div id="jt-list" class="overflow-y-auto max-h-56 py-1"></div>
+            </div>
           </div>
         </div>
 
@@ -477,13 +629,14 @@ async function renderNewJob(el, prefill = null) {
       <h2 class="card-title">Attack Mode</h2>
       <div class="grid grid-cols-3 gap-2 mb-4" id="attack-mode-grid">
         ${[
-          [0, 'Dictionary',  'fa-book-open',   'Wordlist + optional rules'],
-          [1, 'Combinator',  'fa-object-group','Two wordlists combined'],
-          [3, 'Brute-Force', 'fa-dumbbell',    'Mask / charset'],
-          [6, 'Hybrid WL+M', 'fa-layer-group', 'Wordlist + mask suffix'],
-          [7, 'Hybrid M+WL', 'fa-layer-group', 'Mask prefix + wordlist'],
-        ].map(([id, label, icon, desc]) => `
-          <button class="mode-btn ${id===0?'active':''}" data-mode="${id}" title="${desc}">
+          [0, 'Dictionary',  'fa-book-open',   'Wordlist + optional rules',   false],
+          [1, 'Combinator',  'fa-object-group','Two wordlists combined',       true],
+          [3, 'Brute-Force', 'fa-dumbbell',    'Mask / charset',               false],
+          [6, 'Hybrid WL+M', 'fa-layer-group', 'Wordlist + mask suffix',       true],
+          [7, 'Hybrid M+WL', 'fa-layer-group', 'Mask prefix + wordlist',       true],
+        ].map(([id, label, icon, desc, hcOnly]) => `
+          <button class="mode-btn ${id===0?'active':''}" data-mode="${id}" title="${desc}"
+            ${hcOnly ? 'data-hashcat-only="1"' : ''}>
             <i class="fa-solid ${icon} mb-1 text-lg"></i>
             <span class="text-xs font-medium">${label}</span>
           </button>
@@ -549,7 +702,7 @@ async function renderNewJob(el, prefill = null) {
       </div>
 
       <details class="mt-4 border-t border-gray-800 pt-3">
-        <summary class="cursor-pointer text-xs text-gray-500 hover:text-gray-400 select-none">
+        <summary class="cursor-pointer text-xs text-gray-500 hover:text-gray-400 select-none" id="extra-args-label">
           Extra hashcat arguments
         </summary>
         <div class="mt-2">
@@ -574,6 +727,41 @@ async function renderNewJob(el, prefill = null) {
 
     <div id="job-feedback" class="hidden"></div>
   </div>`;
+
+  // Cracker toggle
+  el.querySelectorAll('.cracker-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      el.querySelectorAll('.cracker-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const cracker = btn.dataset.cracker;
+      document.getElementById('jf-cracker-type').value = cracker;
+      const isJohn = cracker === 'john';
+
+      // Show/hide the separate hash type sections
+      document.getElementById('hc-type-section')?.classList.toggle('hidden', isJohn);
+      document.getElementById('john-type-section')?.classList.toggle('hidden', !isJohn);
+
+      // Init John dropdown on first switch (or refresh its list)
+      if (isJohn) setupJohnFormatDropdown(state.johnFormats);
+
+      // Hide identify panel when John is selected (it produces hashcat IDs)
+      const identifyPanel = document.getElementById('identify-panel');
+      if (identifyPanel && isJohn) { identifyPanel.classList.add('hidden'); identifyPanel.innerHTML = ''; }
+
+      // Show/hide hashcat-only attack modes
+      document.querySelectorAll('.mode-btn[data-hashcat-only]').forEach(mb => {
+        mb.classList.toggle('hidden', isJohn);
+      });
+      // If current mode is hashcat-only, switch to mode 0
+      const currentMode = parseInt(document.getElementById('jf-attack-mode').value);
+      if (isJohn && [1, 6, 7].includes(currentMode)) {
+        document.querySelector('.mode-btn[data-mode="0"]')?.click();
+      }
+      // Update extra-args label
+      const extraLabel = document.getElementById('extra-args-label');
+      if (extraLabel) extraLabel.textContent = isJohn ? 'Extra John arguments' : 'Extra hashcat arguments';
+    });
+  });
 
   // Custom hash type dropdown
   setupHashTypeDropdown(state.hashTypes);
@@ -706,6 +894,11 @@ async function renderNewJob(el, prefill = null) {
 }
 
 function applyPrefill(tmpl) {
+  // Cracker type — must be restored before hash type so dropdown shows right list
+  if (tmpl.cracker_type && tmpl.cracker_type !== 'hashcat') {
+    const crackerBtn = document.querySelector(`.cracker-btn[data-cracker="${tmpl.cracker_type}"]`);
+    if (crackerBtn) crackerBtn.click();
+  }
   // Name
   const nameEl = document.getElementById('jf-name');
   if (nameEl && tmpl.name) nameEl.value = tmpl.name;
@@ -719,9 +912,22 @@ function applyPrefill(tmpl) {
     const mf = document.getElementById(`mode-fields-${tmpl.attack_mode}`);
     if (mf) mf.classList.remove('hidden');
   }
-  // Hash type
-  if (tmpl.hash_type != null) {
-    const ht = state.hashTypes.find(h => h.id === tmpl.hash_type);
+  // Hash type (or John format)
+  const isJohn = (tmpl.cracker_type === 'john');
+  if (isJohn && tmpl.john_format) {
+    const ht = state.johnFormats.find(h => h.id === tmpl.john_format);
+    if (ht) {
+      const hidden = document.getElementById('jf-john-format');
+      if (hidden) hidden.value = ht.id;
+      const display = document.getElementById('jt-display');
+      if (display) {
+        display.textContent = ht.name;
+        display.classList.remove('text-gray-500');
+        display.classList.add('text-gray-200');
+      }
+    }
+  } else if (!isJohn && tmpl.hash_type != null) {
+    const ht = state.hashTypes.find(h => h.id == tmpl.hash_type);
     if (ht) {
       document.getElementById('jf-hash-type').value = ht.id;
       const display = document.getElementById('ht-display');
@@ -829,13 +1035,22 @@ async function submitJob() {
   fb.innerHTML = '';
 
   const mode = parseInt(document.getElementById('jf-attack-mode').value);
-  const hashTypeEl = document.getElementById('jf-hash-type');
-  const hashType = hashTypeEl.value ? parseInt(hashTypeEl.value) : null;
+  const crackerType = document.getElementById('jf-cracker-type')?.value || 'hashcat';
+  const isJohn = crackerType === 'john';
+  const hashTypeRaw = document.getElementById('jf-hash-type').value;
+  const johnFormatRaw = document.getElementById('jf-john-format')?.value || '';
 
-  if (hashType === null) {
+  if (isJohn && !johnFormatRaw) {
+    showFeedback(fb, 'error', 'Please select a John format.');
+    return;
+  }
+  if (!isJohn && !hashTypeRaw) {
     showFeedback(fb, 'error', 'Please select a hash type.');
     return;
   }
+
+  const hashType = isJohn ? 0 : (parseInt(hashTypeRaw) || 0);
+  const johnFormat = isJohn ? johnFormatRaw : null;
 
   // Determine hash source from active tab
   const pasteTabActive = !document.getElementById('hash-tab-paste').classList.contains('hidden');
@@ -861,6 +1076,8 @@ async function submitJob() {
     hash_file: hashFile || null,
     extra_args: document.getElementById('jf-extra').value.trim() || null,
     devices: devicesVal,
+    cracker_type: crackerType,
+    john_format: johnFormat,
   };
 
   const stripEl = document.getElementById('jf-strip-wordlist');
@@ -991,9 +1208,13 @@ function jobCard(job, showControls = false) {
           ${badge(job.status)}
           ${job.status === 'running' ? `<span class="text-xs text-blue-400 animate-pulse">LIVE</span>` : ''}
         </div>
-        <div class="text-xs text-gray-500 mt-0.5">
-          Mode ${job.attack_mode} · Type ${job.hash_type}
-          ${job.hash_file ? ` · ${escHtml(job.hash_file)}` : ''}
+        <div class="text-xs text-gray-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+          ${job.cracker_type === 'john'
+            ? `<span class="px-1.5 py-0.5 rounded text-xs bg-purple-500/20 text-purple-400 border border-purple-500/30 font-mono">JtR</span>
+               <span>Mode ${job.attack_mode} · ${escHtml(job.john_format || '—')}</span>`
+            : `<span class="px-1.5 py-0.5 rounded text-xs bg-orange-500/20 text-orange-400 border border-orange-500/30 font-mono">HC</span>
+               <span>Mode ${job.attack_mode} · Type ${job.hash_type}</span>`}
+          ${job.hash_file ? `<span>· ${escHtml(job.hash_file)}</span>` : ''}
         </div>
       </div>
       ${showControls ? `
@@ -1078,7 +1299,11 @@ async function renderHistory(el) {
                     </button>` : ''}
                 </div>
               </td>
-              <td class="px-4 py-3 text-gray-400 font-mono">${j.hash_type}</td>
+              <td class="px-4 py-3 font-mono">
+                ${j.cracker_type === 'john'
+                  ? `<span class="text-purple-400 text-xs">${escHtml(j.john_format || '—')}</span>`
+                  : `<span class="text-gray-400">${j.hash_type}</span>`}
+              </td>
               <td class="px-4 py-3 text-gray-400">${modeLabel(j.attack_mode)}</td>
               <td class="px-4 py-3">
                 ${(j.recovered || 0) > 0
@@ -1452,6 +1677,9 @@ function renderIdentifyPanel(panel, matches, hcomNorm = new Set(), hcomOnly = []
 async function identifyHashes() {
   const panel = document.getElementById('identify-panel');
   if (!panel) return;
+  // John uses its own format names; name-that-hash returns hashcat IDs — skip when John selected
+  const crackerType = document.getElementById('jf-cracker-type')?.value || 'hashcat';
+  if (crackerType === 'john') { panel.classList.add('hidden'); panel.innerHTML = ''; return; }
   const hashes = (document.getElementById('jf-hash-text')?.value || '')
     .split('\n').map(h => h.trim()).filter(Boolean);
   if (!hashes.length) { panel.classList.add('hidden'); panel.innerHTML = ''; return; }

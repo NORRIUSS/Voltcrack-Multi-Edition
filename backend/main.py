@@ -20,6 +20,7 @@ from .hashcat_runner import (
     HASHCAT_MASKS, HASHCAT_RULES, POTFILE_PATH, SESSIONS_DIR,
     UPLOADS_HASHES, UPLOADS_WORDLISTS, HashcatRunner,
 )
+from .john_runner import JOHN_BIN, JohnRunner
 from .job_queue import JobQueue, LOGS_DIR
 from .models import AppSettings, CrackedHash, Job, JobStatus, JobTemplate
 
@@ -28,10 +29,22 @@ FRONTEND_DIR = ROOT / "frontend"
 
 app = FastAPI(title="Voltcrack", docs_url="/api/docs")
 
+# Force browser to always fetch fresh JS/CSS — no caching of static assets
+@app.middleware("http")
+async def no_cache_static(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+JOHN_AVAILABLE = JOHN_BIN.exists()
+
 runner = HashcatRunner()
-queue = JobQueue(runner)
+john_runner = JohnRunner() if JOHN_AVAILABLE else None
+queue = JobQueue(runner, john_runner)
 _hash_types_cache: Optional[list] = None
 _devices_cache: Optional[list] = None
+_john_formats_cache: Optional[list] = None
 
 
 # ---------------------------------------------------------------------------
@@ -115,6 +128,21 @@ async def get_devices(refresh: bool = False):
     if _devices_cache is None or refresh:
         _devices_cache = await runner.get_devices()
     return _devices_cache
+
+
+@app.get("/api/john/available")
+async def john_available():
+    return {"available": JOHN_AVAILABLE}
+
+
+@app.get("/api/john/formats")
+async def get_john_formats(refresh: bool = False):
+    global _john_formats_cache
+    if not JOHN_AVAILABLE:
+        return []
+    if _john_formats_cache is None or refresh:
+        _john_formats_cache = await john_runner.get_hash_types()
+    return _john_formats_cache
 
 
 # ---------------------------------------------------------------------------
@@ -220,7 +248,7 @@ def _strip_wordlist(filename: Optional[str]) -> Optional[str]:
 
 class JobCreate(BaseModel):
     name: str = "Unnamed Job"
-    hash_type: int
+    hash_type: int = 0
     attack_mode: int
     hash_file: Optional[str] = None   # existing uploaded file
     hash_text: Optional[str] = None   # raw pasted hashes
@@ -231,6 +259,8 @@ class JobCreate(BaseModel):
     extra_args: Optional[str] = None
     devices: Optional[str] = None
     strip_wordlist: bool = False
+    cracker_type: str = "hashcat"
+    john_format: Optional[str] = None
 
 
 @app.get("/api/jobs")
@@ -267,6 +297,14 @@ async def create_job(body: JobCreate, db: Session = Depends(get_session)):
         wordlist  = _strip_wordlist(wordlist)
         wordlist2 = _strip_wordlist(wordlist2)
 
+    cracker = body.cracker_type if body.cracker_type in ("hashcat", "john") else "hashcat"
+    if cracker == "john" and not JOHN_AVAILABLE:
+        raise HTTPException(400, "John the Ripper is not available on this server")
+    if cracker == "john" and body.attack_mode not in (0, 3):
+        raise HTTPException(400, "John the Ripper only supports attack modes 0 (wordlist) and 3 (mask/incremental)")
+    if cracker == "john" and body.john_format and body.john_format.lstrip('-').isdigit():
+        raise HTTPException(400, f"'{body.john_format}' looks like a hashcat mode ID, not a John format name. Select a format from the John dropdown (e.g. 'Raw-MD5', 'sha256crypt').")
+
     session_name = f"job_{uuid.uuid4().hex[:10]}"
     job = Job(
         name=body.name,
@@ -280,6 +318,8 @@ async def create_job(body: JobCreate, db: Session = Depends(get_session)):
         extra_args=body.extra_args,
         devices=body.devices,
         strip_wordlist=body.strip_wordlist,
+        cracker_type=cracker,
+        john_format=body.john_format if cracker == "john" else None,
         session_name=session_name,
         status=JobStatus.pending,
     )

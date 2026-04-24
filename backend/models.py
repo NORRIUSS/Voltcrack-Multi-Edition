@@ -25,6 +25,8 @@ class Job(SQLModel, table=True):
     mask: Optional[str] = None
     extra_args: Optional[str] = None
     devices: Optional[str] = None   # comma-separated device IDs, e.g. "1,2"; None = all
+    cracker_type: str = "hashcat"   # "hashcat" or "john"
+    john_format: Optional[str] = None  # John format name, e.g. "Raw-MD5"
     strip_wordlist: bool = False
     status: JobStatus = Field(default=JobStatus.pending)
     created_at: datetime = Field(default_factory=datetime.utcnow)

@@ -78,6 +78,10 @@ class HashcatRunner:
 
         return cmd
 
+    def is_success(self, returncode: int) -> bool:
+        # 0 = cracked, 1 = exhausted (no results but finished clean) — both are success
+        return returncode in (0, 1)
+
     async def run_job(self, job_id: int, on_update: Callable, on_crack: Callable) -> int:
         from .db import engine
         from .models import Job

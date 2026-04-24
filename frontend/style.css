@@ -185,6 +185,32 @@
   color: #fb923c;
 }
 
+/* ── Cracker toggle buttons ──────────────────────────────────────────────── */
+.cracker-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.4rem 1rem;
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: #6b7280;
+  background: #0f1117;
+  border: 1px solid #374151;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.cracker-btn:hover {
+  color: #d1d5db;
+  background: #1f2937;
+}
+
+.cracker-btn.active {
+  background: rgba(249,115,22,0.15);
+  border-color: rgba(249,115,22,0.5);
+  color: #fb923c;
+}
+
 /* ── Attack mode buttons ─────────────────────────────────────────────────── */
 .mode-btn {
   display: flex;

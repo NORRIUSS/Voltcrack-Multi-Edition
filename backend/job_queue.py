@@ -16,8 +16,9 @@ def _extract_error(log_lines: list) -> str:
 
 
 class JobQueue:
-    def __init__(self, runner):
-        self.runner = runner
+    def __init__(self, runner, john_runner=None):
+        self.runner = runner          # hashcat runner
+        self.john_runner = john_runner
         self._queue: deque = deque()
         self._running: Set[int] = set()
         self._restore_set: Set[int] = set()   # job IDs that should resume via --restore
@@ -54,17 +55,28 @@ class JobQueue:
             if job and job.status == JobStatus.running:
                 job.status = JobStatus.paused
                 db.commit()
-        await self.runner.kill(job_id)
+                await self._get_runner(job).kill(job_id)
 
     async def kill(self, job_id: int):
+        from .db import engine
+        from .models import Job
+        from sqlmodel import Session
         self.cancel_queued(job_id)
-        await self.runner.kill(job_id)
+        with Session(engine) as db:
+            job = db.get(Job, job_id)
+        runner = self._get_runner(job) if job else self.runner
+        await runner.kill(job_id)
 
     def get_queue_snapshot(self) -> list:
         return list(self._queue)
 
     def get_running(self) -> Set[int]:
         return set(self._running)
+
+    def _get_runner(self, job):
+        if self.john_runner and getattr(job, 'cracker_type', 'hashcat') == 'john':
+            return self.john_runner
+        return self.runner
 
     def get_logs(self, job_id: int) -> list:
         # Live job: return in-memory buffer
@@ -150,19 +162,18 @@ class JobQueue:
                     db.commit()
                 await self._broadcast({"type": "crack", "job_id": job_id, **crack})
 
+            with Session(engine) as db:
+                job = db.get(Job, job_id)
+            active_runner = self._get_runner(job) if job else self.runner
+
             use_restore = job_id in self._restore_set
             self._restore_set.discard(job_id)
             if use_restore:
-                returncode = await self.runner.restore_job(job_id, on_update, on_crack)
+                returncode = await active_runner.restore_job(job_id, on_update, on_crack)
             else:
-                returncode = await self.runner.run_job(job_id, on_update, on_crack)
+                returncode = await active_runner.run_job(job_id, on_update, on_crack)
 
-            # Hashcat exit codes:
-            #   0 = at least one hash cracked
-            #   1 = exhausted (ran to completion, nothing found) — still a success
-            #   2 = aborted by user (pause/cancel)
-            #   255 = error (bad args, missing file, etc.)
-            success = returncode in (0, 1)
+            success = active_runner.is_success(returncode)
 
             with Session(engine) as db:
                 job = db.get(Job, job_id)
